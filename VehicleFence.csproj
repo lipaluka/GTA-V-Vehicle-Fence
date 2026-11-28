@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net48</TargetFramework>
+		<AssemblyName>VehicleFence</AssemblyName>
+		<RootNamespace>VehicleFence</RootNamespace>
+		<LangVersion>latest</LangVersion>
+		<GameDir Condition="'$(GameDir)' == ''">C:\Program Files\Epic Games\GTAVEnhanced</GameDir>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Reference Include="ScriptHookVDotNet3">
+			<HintPath>$(GameDir)\ScriptHookVDotNet3.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="iFruitAddon2">
+			<HintPath>$(GameDir)\scripts\iFruitAddon2.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="System.Windows.Forms" />
+		<Reference Include="System.Drawing" />
+	</ItemGroup>
+
+</Project>
