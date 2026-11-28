@@ -6,6 +6,7 @@ using GTA;
 using GTA.Math;
 using GTA.UI;
 using iFruitAddon2;
+using NativeUI;
 
 public class VehicleFence : Script
 {
@@ -41,6 +42,10 @@ public class VehicleFence : Script
 
     private readonly CustomiFruit phone = new CustomiFruit();
     private readonly Random rng = new Random();
+    private readonly MenuPool menuPool = new MenuPool();
+    private readonly UIMenu menu = new UIMenu("Hayes Autos", "VEHICLE OFFER");
+    private readonly UIMenuItem sellItem = new UIMenuItem("Sell");
+    private readonly UIMenuItem declineItem = new UIMenuItem("Decline");
 
     private State state = State.Idle;
     private int stateUntil;
@@ -59,9 +64,13 @@ public class VehicleFence : Script
         };
         contact.Answered += OnAnswered;
         phone.Contacts.Add(contact);
+        menu.AddItem(sellItem);
+        menu.AddItem(declineItem);
+        menu.OnItemSelect += OnItemSelect;
+        menu.OnMenuClose += OnMenuClose;
+        menuPool.Add(menu);
 
         Tick += OnTick;
-        KeyDown += OnKeyDown;
     }
 
     private void OnAnswered(iFruitContact contact)
@@ -71,35 +80,45 @@ public class VehicleFence : Script
         state = State.Calling;
     }
 
-    private void OnKeyDown(object sender, System.Windows.Forms.KeyEventArgs e)
+    private void OnItemSelect(UIMenu sender, UIMenuItem selectedItem, int index)
     {
         if (state != State.Offering)
         {
             return;
         }
 
-        if (e.KeyCode == System.Windows.Forms.Keys.Enter)
+        if (selectedItem == declineItem)
         {
-            if (offeredVehicle.Speed > MaxSellSpeed)
-            {
-                Notification.Show("Stop the vehicle first.");
-                return;
-            }
-
-            GTA.UI.Screen.FadeOut(FadeMs);
-            stateUntil = Game.GameTime + FadeMs + 200;
-            state = State.Selling;
-        }
-        else if (e.KeyCode == System.Windows.Forms.Keys.Back)
-        {
+            menu.Visible = false;
             state = State.Idle;
             Notification.Show("Offer declined.");
+            return;
+        }
+
+        if (offeredVehicle.Speed > MaxSellSpeed)
+        {
+            Notification.Show("Stop the vehicle first.");
+            return;
+        }
+
+        menu.Visible = false;
+        GTA.UI.Screen.FadeOut(FadeMs);
+        stateUntil = Game.GameTime + FadeMs + 200;
+        state = State.Selling;
+    }
+
+    private void OnMenuClose(UIMenu sender)
+    {
+        if (state == State.Offering)
+        {
+            state = State.Idle;
         }
     }
 
     private void OnTick(object sender, EventArgs e)
     {
         phone.Update();
+        menuPool.ProcessMenus();
 
         Vehicle current = Game.Player.Character.CurrentVehicle;
         if (current != null && current.Position.DistanceTo2D(ZoneCenter) < MarkerDrawDistance)
@@ -140,6 +159,10 @@ public class VehicleFence : Script
         condition = GetCondition(vehicle);
         offer = CalculateOffer(vehicle, condition);
         offerExpires = Game.GameTime + OfferTimeoutMs;
+        sellItem.SetRightLabel("$" + offer.ToString("N0", CultureInfo.InvariantCulture));
+        sellItem.Description = offeredVehicle.LocalizedName + " | Condition " + ((int)(condition * 100f)).ToString(CultureInfo.InvariantCulture) + "%";
+        menu.CurrentSelection = 0;
+        menu.Visible = true;
         state = State.Offering;
     }
 
@@ -181,11 +204,9 @@ public class VehicleFence : Script
 
         if (!valid)
         {
+            menu.Visible = false;
             state = State.Idle;
-            return;
         }
-
-        DrawOfferPanel();
     }
 
     private void UpdateSelling()
@@ -247,35 +268,5 @@ public class VehicleFence : Script
             Color.FromArgb(120, 240, 200, 0));
     }
 
-    private void DrawOfferPanel()
-    {
-        const float width = 380f;
-        const float height = 150f;
-        float left = (GTA.UI.Screen.ScaledWidth - width) / 2f;
-        float top = 500f;
-        float centerX = left + width / 2f;
-
-        new ContainerElement(new PointF(left, top), new SizeF(width, height), Color.FromArgb(210, 15, 15, 20)).ScaledDraw();
-
-        DrawText("HAYES AUTOS", centerX, top + 8f, 0.45f, Color.FromArgb(255, 240, 200, 0));
-        DrawText(offeredVehicle.LocalizedName, centerX, top + 36f, 0.5f, Color.White);
-        DrawText(
-            "Condition: " + ((int)(condition * 100f)).ToString(CultureInfo.InvariantCulture) + "%",
-            centerX,
-            top + 66f,
-            0.4f,
-            Color.FromArgb(255, 170, 170, 180));
-        DrawText(
-            "Offer: $" + offer.ToString("N0", CultureInfo.InvariantCulture),
-            centerX,
-            top + 88f,
-            0.65f,
-            Color.FromArgb(255, 120, 220, 120));
-        DrawText("Enter - sell     Backspace - decline", centerX, top + 125f, 0.33f, Color.FromArgb(255, 170, 170, 180));
-    }
-
-    private static void DrawText(string text, float x, float y, float scale, Color color)
-    {
-        new TextElement(text, new PointF(x, y), scale, color, GTA.UI.Font.ChaletLondon, Alignment.Center).ScaledDraw();
-    }
+   
 }

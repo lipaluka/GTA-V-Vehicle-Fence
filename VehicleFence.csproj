@@ -17,6 +17,10 @@
 			<HintPath>$(GameDir)\scripts\iFruitAddon2.dll</HintPath>
 			<Private>false</Private>
 		</Reference>
+		<Reference Include="NativeUI">
+			<HintPath>$(GameDir)\scripts\NativeUI.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
 		<Reference Include="System.Windows.Forms" />
 		<Reference Include="System.Drawing" />
 	</ItemGroup>
