@@ -53,6 +53,7 @@ public class VehicleFence : Script
     private int offer;
     private float condition;
     private Vehicle offeredVehicle;
+    private Blip blip;
 
     public VehicleFence()
     {
@@ -69,6 +70,14 @@ public class VehicleFence : Script
         menu.OnItemSelect += OnItemSelect;
         menu.OnMenuClose += OnMenuClose;
         menuPool.Add(menu);
+
+        blip = World.CreateBlip(ZoneCenter);
+        blip.Sprite = BlipSprite.Garage;
+        blip.Color = BlipColor.Green;
+        blip.Name = "Hayes Autos";
+        blip.IsShortRange = false;
+
+        Aborted += OnAborted;
 
         Tick += OnTick;
     }
@@ -268,5 +277,13 @@ public class VehicleFence : Script
             Color.FromArgb(120, 240, 200, 0));
     }
 
-   
+    private void OnAborted(object sender, EventArgs e)
+    {
+        if (blip != null && blip.Exists())
+        {
+            blip.Delete();
+        }
+    }
+
+
 }
