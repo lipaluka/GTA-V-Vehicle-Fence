@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using GTA;
 using GTA.Math;
 using GTA.UI;
@@ -18,27 +18,9 @@ public class VehicleFence : Script
     private const float MarkerDrawDistance = 150f;
     private const float MarkerZOffset = -0.95f;
     private const float MaxSellSpeed = 1.5f;
-    private const float MinConditionFactor = 0.2f;
     private const int PhoneCloseDelayMs = 1500;
     private const int OfferTimeoutMs = 60000;
     private const int FadeMs = 600;
-
-    private static readonly Dictionary<VehicleClass, int> BasePrices = new Dictionary<VehicleClass, int>
-    {
-        { VehicleClass.Compacts, 800 },
-        { VehicleClass.Sedans, 1200 },
-        { VehicleClass.SUVs, 1800 },
-        { VehicleClass.Coupes, 2500 },
-        { VehicleClass.Muscle, 3000 },
-        { VehicleClass.SportsClassics, 4500 },
-        { VehicleClass.Sports, 6000 },
-        { VehicleClass.Super, 12000 },
-        { VehicleClass.Motorcycles, 2000 },
-        { VehicleClass.OffRoad, 2000 },
-        { VehicleClass.Vans, 1000 },
-        { VehicleClass.Utility, 800 },
-        { VehicleClass.Industrial, 800 }
-    };
 
     private readonly CustomiFruit phone = new CustomiFruit();
     private readonly Random rng = new Random();
@@ -46,17 +28,31 @@ public class VehicleFence : Script
     private readonly UIMenu menu = new UIMenu("Hayes Autos", "VEHICLE OFFER");
     private readonly UIMenuItem sellItem = new UIMenuItem("Sell");
     private readonly UIMenuItem declineItem = new UIMenuItem("Decline");
+    private readonly FenceSettings settings;
+    private readonly VehicleCatalog catalog;
+    private readonly Progression progression;
 
     private State state = State.Idle;
     private int stateUntil;
     private int offerExpires;
     private int offer;
+    private int offerXp;
+    private int tier;
+    private int percent;
     private float condition;
+    private float multiplier;
     private Vehicle offeredVehicle;
     private Blip blip;
 
     public VehicleFence()
     {
+        string dataDir = Path.Combine(Directory.GetCurrentDirectory(), "scripts", "VehicleFence");
+        Directory.CreateDirectory(dataDir);
+
+        settings = FenceSettings.Load(Path.Combine(dataDir, "VehicleFence.ini"));
+        catalog = new VehicleCatalog(Path.Combine(dataDir, "vehicles.csv"), settings);
+        progression = new Progression(Path.Combine(dataDir, "progress.ini"), settings);
+
         var contact = new iFruitContact("Hayes Autos")
         {
             DialTimeout = 1000,
@@ -65,6 +61,7 @@ public class VehicleFence : Script
         };
         contact.Answered += OnAnswered;
         phone.Contacts.Add(contact);
+
         menu.AddItem(sellItem);
         menu.AddItem(declineItem);
         menu.OnItemSelect += OnItemSelect;
@@ -75,11 +72,18 @@ public class VehicleFence : Script
         blip.Sprite = BlipSprite.Garage;
         blip.Color = BlipColor.Green;
         blip.Name = "Hayes Autos";
-        blip.IsShortRange = false;
-
-        Aborted += OnAborted;
+        blip.IsShortRange = true;
 
         Tick += OnTick;
+        Aborted += OnAborted;
+    }
+
+    private void OnAborted(object sender, EventArgs e)
+    {
+        if (blip != null && blip.Exists())
+        {
+            blip.Delete();
+        }
     }
 
     private void OnAnswered(iFruitContact contact)
@@ -100,13 +104,13 @@ public class VehicleFence : Script
         {
             menu.Visible = false;
             state = State.Idle;
-            Notification.Show("Offer declined.");
+            Notify("Offer declined.");
             return;
         }
 
         if (offeredVehicle.Speed > MaxSellSpeed)
         {
-            Notification.Show("Stop the vehicle first.");
+            Notify("Stop the vehicle first.");
             return;
         }
 
@@ -159,17 +163,44 @@ public class VehicleFence : Script
 
         if (error != null)
         {
-            Notification.Show(error);
+            Notify(error);
+            state = State.Idle;
+            return;
+        }
+
+        int value = catalog.GetValue(vehicle);
+        tier = catalog.GetTier(vehicle, value);
+        percent = progression.GetPercent(progression.Level, tier);
+
+        if (percent == 0)
+        {
+            Notify("We don't take these yet. Needs level " + progression.MinLevelForTier(tier) + ".");
             state = State.Idle;
             return;
         }
 
         offeredVehicle = vehicle;
         condition = GetCondition(vehicle);
-        offer = CalculateOffer(vehicle, condition);
+        multiplier = progression.DailyMultiplier();
+        offer = CalculateOffer(value);
+        offerXp = progression.CalculateXp(condition, tier, multiplier);
         offerExpires = Game.GameTime + OfferTimeoutMs;
-        sellItem.SetRightLabel("$" + offer.ToString("N0", CultureInfo.InvariantCulture));
-        sellItem.Description = offeredVehicle.LocalizedName + " | Condition " + ((int)(condition * 100f)).ToString(CultureInfo.InvariantCulture) + "%";
+
+        string description = vehicle.LocalizedName
+            + " | Tier " + tier
+            + " | Condition " + ((int)Math.Round(condition * 100f)).ToString(CultureInfo.InvariantCulture) + "%"
+            + " | " + percent + "% of value"
+            + " | +" + Format(offerXp) + " XP";
+
+        if (multiplier < 1f)
+        {
+            description += " | Daily x" + multiplier.ToString("0.00", CultureInfo.InvariantCulture);
+        }
+
+        description += " | " + progression.ProgressText();
+
+        sellItem.SetRightLabel("$" + Format(offer));
+        sellItem.Description = description;
         menu.CurrentSelection = 0;
         menu.Visible = true;
         state = State.Offering;
@@ -194,7 +225,7 @@ public class VehicleFence : Script
             return "Stop the vehicle first.";
         }
 
-        if (!BasePrices.ContainsKey(vehicle.ClassType))
+        if (!catalog.IsAccepted(vehicle.ClassType))
         {
             return "We don't take this kind of vehicle.";
         }
@@ -230,18 +261,30 @@ public class VehicleFence : Script
             offeredVehicle.Delete();
         }
 
+        int levelBefore = progression.Level;
         Game.Player.Money += offer;
-        Notification.Show("Sold for $" + offer.ToString("N0", CultureInfo.InvariantCulture));
+        progression.RecordSale(offerXp);
+        int levelAfter = progression.Level;
+
+        Notify("Sold for $" + Format(offer) + " | +" + Format(offerXp) + " XP");
+
+        if (levelAfter > levelBefore)
+        {
+            Notify("Hayes Autos: level " + levelAfter + " reached.");
+        }
 
         GTA.UI.Screen.FadeIn(FadeMs);
         offeredVehicle = null;
         state = State.Idle;
     }
 
-    private static bool InZone(Vehicle vehicle)
+    private int CalculateOffer(int value)
     {
-        Vector3 pos = vehicle.Position;
-        return pos.DistanceTo2D(ZoneCenter) <= ZoneRadius && Math.Abs(pos.Z - ZoneCenter.Z) <= ZoneHeightTolerance;
+        float minCondition = settings.MinConditionPercent / 100f;
+        float conditionFactor = minCondition + (1f - minCondition) * condition;
+        float variation = rng.Next(100 - settings.VariationPercent, 100 + settings.VariationPercent + 1) / 100f;
+        float raw = value * (percent / 100f) * conditionFactor * multiplier * variation;
+        return Math.Max(10, (int)Math.Round(raw / 10f) * 10);
     }
 
     private static float Clamp01(float value)
@@ -257,13 +300,20 @@ public class VehicleFence : Script
         return body * 0.5f + engine * 0.35f + tank * 0.15f;
     }
 
-    private int CalculateOffer(Vehicle vehicle, float vehicleCondition)
+    private static bool InZone(Vehicle vehicle)
     {
-        int basePrice = BasePrices[vehicle.ClassType];
-        float variation = rng.Next(90, 111) / 100f;
-        float factor = MinConditionFactor + (1f - MinConditionFactor) * vehicleCondition;
-        float raw = basePrice * factor * variation;
-        return (int)Math.Round(raw / 10f) * 10;
+        Vector3 pos = vehicle.Position;
+        return pos.DistanceTo2D(ZoneCenter) <= ZoneRadius && Math.Abs(pos.Z - ZoneCenter.Z) <= ZoneHeightTolerance;
+    }
+
+    private static string Format(int value)
+    {
+        return value.ToString("N0", CultureInfo.InvariantCulture);
+    }
+
+    private static void Notify(string text)
+    {
+        Notification.PostTicker(text, false);
     }
 
     private static void DrawZoneMarker()
@@ -276,14 +326,4 @@ public class VehicleFence : Script
             new Vector3(ZoneRadius * 2f, ZoneRadius * 2f, 1.2f),
             Color.FromArgb(120, 240, 200, 0));
     }
-
-    private void OnAborted(object sender, EventArgs e)
-    {
-        if (blip != null && blip.Exists())
-        {
-            blip.Delete();
-        }
-    }
-
-
 }

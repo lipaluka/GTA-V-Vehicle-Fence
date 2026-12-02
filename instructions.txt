@@ -1,0 +1,2 @@
+Put VehicleFence.dll in the Scripts folder
+put the VehicleFence folder in the Scripts folder
